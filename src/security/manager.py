@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import ipaddress
 import logging
 import os
 import re
+import socket
 import tempfile
 import uuid
 from pathlib import Path
@@ -246,10 +248,13 @@ class SecurityManager:
     # ------------------------------------------------------------------
 
     def verify_plugin_signature(self, plugin_path: Path, signature: str | None = None) -> bool:
-        """Verify a plugin's digital signature.
+        """Placeholder plugin check — **not** an authenticity control.
 
-        This is a placeholder implementation that always returns
-        ``True`` until a real signing scheme is integrated.
+        This always returns ``True`` for existing paths and therefore must not
+        be relied on to decide whether an untrusted plugin is safe to install.
+        Path containment and identifier validation in ``PluginLoader`` are the
+        actual defenses against a malicious manifest. A real signing scheme
+        will replace this method.
 
         Parameters
         ----------
@@ -356,39 +361,67 @@ class SecurityManager:
     # URL validation
     # ------------------------------------------------------------------
 
-    def validate_url(self, url: str) -> bool:
-        """Validate that *url* is well-formed and uses HTTP or HTTPS.
+    @staticmethod
+    def _is_forbidden_ip(address: str) -> bool:
+        """Return *True* for addresses that must never be fetched."""
+        candidate = address.split("%", 1)[0]
+        try:
+            ip = ipaddress.ip_address(candidate)
+        except ValueError:
+            return True
+        return (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        )
 
-        Parameters
-        ----------
-        url:
-            URL string to validate.
+    def validate_url(self, url: str) -> bool:
+        """Validate an HTTP(S) URL without allowing SSRF targets.
+
+        A raw hostname blocklist is insufficient: any hostname that resolves
+        to loopback, RFC1918 or link-local space (including cloud metadata)
+        would pass. Resolve the hostname and reject the URL when *any* address
+        is internal. Redirects must be re-validated separately by the caller.
         """
         if not isinstance(url, str) or not url.strip():
             return False
+        url = url.strip()
 
         parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        if parsed.username or parsed.password:
             return False
 
-        if not parsed.hostname:
-            return False
-
-        # Reject common SSRF targets
-        hostname = parsed.hostname.lower()
-        blocked = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}  # noqa: S104 -- SSRF blocklist strings, not a bind
-        if hostname in blocked:
+        hostname = parsed.hostname.lower().rstrip(".")
+        if hostname in {"localhost", "metadata.google.internal"} or hostname.endswith(
+            (".localhost", ".local", ".internal")
+        ):
             self._log_security_event(
-                "SSRF_BLOCKED",
-                {"url": url, "hostname": hostname},
+                "SSRF_BLOCKED", {"url": url, "hostname": hostname}
             )
             return False
 
-        # Reject link-local addresses
-        if hostname.startswith("169.254.") or hostname.startswith("fe80:"):
+        try:
+            default_port = 443 if parsed.scheme == "https" else 80
+            port = parsed.port or default_port
+        except ValueError:
+            return False
+        if not 1 <= port <= 65535:
+            return False
+
+        try:
+            infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except (socket.gaierror, OSError):
+            return False
+        if not infos:
+            return False
+        if any(self._is_forbidden_ip(info[4][0]) for info in infos):
             self._log_security_event(
-                "SSRF_LINK_LOCAL",
-                {"url": url, "hostname": hostname},
+                "SSRF_BLOCKED", {"url": url, "hostname": hostname}
             )
             return False
 

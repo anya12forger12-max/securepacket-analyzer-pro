@@ -212,18 +212,24 @@ class ReportExporter:
         """
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
-        writer.writerow(["Section", "Key", "Value"])
 
-        writer.writerow(["Report Title", "title", report.title])
-        writer.writerow(["Report Title", "description", report.description])
-        writer.writerow(["Report Title", "template", report.template_name])
-        writer.writerow(["Report Title", "status", report.status])
-        writer.writerow(["Report Title", "created_at", report.created_at])
-        writer.writerow(["Report Title", "generated_at", report.generated_at])
+        def write_row(*cells: object) -> None:
+            # Report values can come from captured network data. Spreadsheet
+            # applications evaluate cells starting with these characters.
+            writer.writerow([self._safe_csv_cell(cell) for cell in cells])
+
+        write_row("Section", "Key", "Value")
+
+        write_row("Report Title", "title", report.title)
+        write_row("Report Title", "description", report.description)
+        write_row("Report Title", "template", report.template_name)
+        write_row("Report Title", "status", report.status)
+        write_row("Report Title", "created_at", report.created_at)
+        write_row("Report Title", "generated_at", report.generated_at)
         if report.tags:
-            writer.writerow(["Report Title", "tags", ", ".join(report.tags)])
+            write_row("Report Title", "tags", ", ".join(report.tags))
         for meta_key, meta_val in report.metadata.items():
-            writer.writerow(["Report Metadata", meta_key, str(meta_val)])
+            write_row("Report Metadata", meta_key, str(meta_val))
 
         for section_name in report.sections_enabled:
             section_data = report.content.get(section_name)
@@ -231,16 +237,16 @@ class ReportExporter:
                 continue
             if isinstance(section_data, dict):
                 for flat_key, flat_val in self._flatten_section_data(section_data):
-                    writer.writerow([section_name, flat_key, flat_val])
+                    write_row(section_name, flat_key, flat_val)
             elif isinstance(section_data, list):
                 for idx, item in enumerate(section_data):
                     if isinstance(item, dict):
                         for flat_key, flat_val in self._flatten_section_data(item):
-                            writer.writerow([section_name, f"{idx}.{flat_key}", flat_val])
+                            write_row(section_name, f"{idx}.{flat_key}", flat_val)
                     else:
-                        writer.writerow([section_name, str(idx), str(item)])
+                        write_row(section_name, str(idx), str(item))
             else:
-                writer.writerow([section_name, "value", str(section_data)])
+                write_row(section_name, "value", str(section_data))
 
         path.write_text(buf.getvalue(), encoding="utf-8")
         return path
@@ -626,6 +632,14 @@ class ReportExporter:
             else:
                 result.append((full_key, str(value)))
         return result
+
+    @staticmethod
+    def _safe_csv_cell(value: object) -> str:
+        """Neutralise spreadsheet formulas in values from untrusted data."""
+        text = str(value)
+        if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+            return "'" + text
+        return text
 
     @staticmethod
     def _format_list_value(items: list[Any]) -> str:

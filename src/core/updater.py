@@ -7,6 +7,7 @@ import json
 import logging
 import shutil
 import threading
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,6 +24,30 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Re-validate every redirect target before urllib follows it.
+
+    ``urlopen`` follows 30x responses by default, so validating only the
+    initial URL lets an attacker bounce a request to loopback or cloud
+    metadata endpoints.
+    """
+
+    def __init__(self, security_manager: SecurityManager, max_hops: int = 5) -> None:
+        self._security = security_manager
+        self._max_hops = max_hops
+        self._hops = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
+        self._hops += 1
+        if self._hops > self._max_hops:
+            raise urllib.error.HTTPError(
+                newurl, code, "too many redirects", headers, fp
+            )
+        if not self._security.validate_url(newurl):
+            raise urllib.error.URLError(f"refused redirect to unvalidated URL: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +203,19 @@ class UpdateManager:
 
         self._load_history()
 
+    def _open_validated(self, url: str, timeout: int):
+        """Open a validated URL, re-checking each redirect hop."""
+        if not self._security.validate_url(url):
+            raise urllib.error.URLError(f"refused unvalidated URL: {url}")
+        opener = urllib.request.build_opener(
+            _ValidatingRedirectHandler(self._security)
+        )
+        request = urllib.request.Request(
+            url,
+            headers={"User-Agent": f"SecurePacketAnalyzerPro/{self.get_current_version()}"},
+        )
+        return opener.open(request, timeout=timeout)
+
     # ------------------------------------------------------------------
     # Version / status helpers
     # ------------------------------------------------------------------
@@ -264,11 +302,7 @@ class UpdateManager:
             return None
 
         try:
-            request = urllib.request.Request(  # noqa: S310 -- URL validated above
-                server_url,
-                headers={"User-Agent": f"SecurePacketAnalyzerPro/{self.get_current_version()}"},
-            )
-            with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310 -- URL validated above
+            with self._open_validated(server_url, timeout=15) as response:
                 raw = response.read().decode("utf-8")
             data = json.loads(raw)
         except (urllib.error.URLError, json.JSONDecodeError, OSError) as exc:
@@ -346,11 +380,7 @@ class UpdateManager:
         dest = self._update_dir / f"update_{release.version}.zip"
 
         try:
-            request = urllib.request.Request(  # noqa: S310 -- URL validated above
-                release.download_url,
-                headers={"User-Agent": f"SecurePacketAnalyzerPro/{self.get_current_version()}"},
-            )
-            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 -- URL validated above
+            with self._open_validated(release.download_url, timeout=60) as response:
                 total = int(response.headers.get("Content-Length", 0))
                 downloaded = 0
                 with dest.open("wb") as fh:

@@ -412,6 +412,7 @@ class TestPluginLoader:
             "name": "Plug1",
             "version": "1.0.0",
             "api_version": "1.0",
+            "entry_point": "main",
         }
         (source / "plugin.json").write_text(json.dumps(manifest))
 
@@ -435,6 +436,7 @@ class TestPluginLoader:
             "name": "Plug2",
             "version": "1.0.0",
             "api_version": "1.0",
+            "entry_point": "main",
         }
         (source / "plugin.json").write_text(json.dumps(manifest))
 
