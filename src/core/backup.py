@@ -15,10 +15,14 @@ from typing import Any
 from src.analysis.models import _now_iso
 from src.config.settings import SettingsManager
 from src.security.manager import SecurityManager
+from src.security.path_safety import contained_path
 from src.services.event_bus import EventBus, Events
 from src.utils.paths import AppPaths
 
 logger = logging.getLogger(__name__)
+
+# Bound decompression so a small malicious archive cannot exhaust the disk.
+_MAX_RESTORE_BYTES = 512 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +322,11 @@ class BackupManager:
 
         try:
             with zipfile.ZipFile(archive_path, "r") as zf:
+                total_size = sum(info.file_size for info in zf.infolist())
+                if total_size > _MAX_RESTORE_BYTES:
+                    logger.error("Backup restore rejected: archive expands to %d bytes", total_size)
+                    return False
+
                 for member in zf.namelist():
                     if member.endswith("/"):
                         continue
@@ -329,15 +338,22 @@ class BackupManager:
                     relative = parts[1]
 
                     if prefix == "config":
-                        dest = AppPaths.config_dir() / relative
+                        base = AppPaths.config_dir()
                     elif prefix == "workspaces":
-                        dest = AppPaths.workspaces_dir() / relative
+                        base = AppPaths.workspaces_dir()
                     elif prefix == "data":
-                        dest = AppPaths.data_dir() / relative
+                        base = AppPaths.data_dir()
                     elif prefix == "plugins":
-                        dest = AppPaths.plugins_dir() / relative
+                        base = AppPaths.plugins_dir()
                     else:
                         continue
+
+                    # A backup is often shared between machines. Never trust
+                    # its entry names to stay inside the target directory.
+                    dest = contained_path(base, relative)
+                    if dest is None:
+                        logger.warning("Rejected unsafe backup entry: %s", member)
+                        return False
 
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(member) as src, dest.open("wb") as dst:

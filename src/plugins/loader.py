@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.plugins.base import PluginBase, PluginMetadata, PluginState
 from src.security.manager import SecurityManager
+from src.security.path_safety import is_safe_identifier
 from src.utils.paths import AppPaths
 
 if TYPE_CHECKING:
@@ -164,6 +165,11 @@ class PluginLoader:
             metadata.state = PluginState.ERROR
             metadata.load_error = "No entry_point defined in plugin.json"
             return None
+        if not is_safe_identifier(entry_point) or not is_safe_identifier(metadata.id):
+            logger.error("Unsafe plugin id/entry point in manifest: %s", manifest)
+            metadata.state = PluginState.ERROR
+            metadata.load_error = "Unsafe plugin id or entry point"
+            return None
 
         module_path = plugin_path / f"{entry_point}.py"
         if not module_path.is_file():
@@ -244,6 +250,8 @@ class PluginLoader:
 
         if not metadata.id:
             errors.append("Plugin id is missing")
+        elif not is_safe_identifier(metadata.id):
+            errors.append("Plugin id must be a single safe name (no path separators or dots)")
         if not metadata.name:
             errors.append("Plugin name is missing")
         if not metadata.version:
@@ -342,6 +350,21 @@ class PluginLoader:
             )
             return None
 
+        # The entry point names a Python module loaded from this directory.
+        # Reject traversal here too, not only when the plugin is enabled.
+        entry_point = ""
+        try:
+            raw_manifest = self._security.safe_file_read(manifest_source)
+            if raw_manifest:
+                parsed_manifest = json.loads(raw_manifest)
+                if isinstance(parsed_manifest, dict):
+                    entry_point = parsed_manifest.get("entry_point", "")
+        except (OSError, ValueError):
+            entry_point = ""
+        if not is_safe_identifier(entry_point):
+            logger.error("Plugin install rejected: unsafe or missing entry_point")
+            return None
+
         dest_path = dest_root / metadata.id
         if dest_path.exists():
             logger.warning("Plugin directory already exists: %s", dest_path)
@@ -388,6 +411,9 @@ class PluginLoader:
             *True* when the directory was successfully removed.
         """
         root = plugin_dir or self.get_plugin_directory()
+        if not is_safe_identifier(plugin_id):
+            logger.warning("Refusing to uninstall unsafe plugin id: %r", plugin_id)
+            return False
         target = root / plugin_id
         if not target.exists():
             logger.warning("Plugin directory not found: %s", target)

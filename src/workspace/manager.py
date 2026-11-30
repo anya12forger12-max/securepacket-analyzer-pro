@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from src.config.settings import SettingsManager
+from src.security.path_safety import is_safe_component
 from src.utils.paths import AppPaths
 
 if TYPE_CHECKING:
@@ -365,6 +366,12 @@ class WorkspaceManager:
         if name is not None:
             data["name"] = name
 
+        # A shared workspace file controls its own name. Keep only safe
+        # names so importing cannot write outside the workspaces directory.
+        if not is_safe_component(data.get("name")):
+            data["name"] = f"imported_{uuid.uuid4().hex[:12]}"
+            logger.warning("Imported workspace had an unsafe name; renamed")
+
         try:
             ws = Workspace.from_dict(data)
         except (TypeError, KeyError) as exc:
@@ -386,7 +393,14 @@ class WorkspaceManager:
     # ------------------------------------------------------------------
 
     def _workspace_path(self, name: str) -> Path:
-        """Return the JSON file path for a named workspace."""
+        """Return the JSON file path for a named workspace.
+
+        Workspace names come from shared JSON files and public API callers.
+        They are single path components, never paths: ``../../config/x`` must
+        not be able to write to or delete another user's file.
+        """
+        if not is_safe_component(name):
+            raise ValueError(f"Unsafe workspace name: {name!r}")
         return self.workspaces_dir / f"{name}.json"
 
     def _ensure_default_workspace(self) -> None:
