@@ -73,7 +73,7 @@ def test_backup_restore_rejects_zip_slip(tmp_path):
 
 def test_imported_workspace_cannot_choose_a_traversal_name(tmp_path):
     settings = MagicMock()
-    settings.get.side_effect = lambda key, default=None: default
+    settings.get.side_effect = lambda _key, default=None: default
     with patch("src.workspace.manager.AppPaths") as paths_cls:
         paths_cls.workspaces_dir.return_value = tmp_path / "workspaces"
         manager = WorkspaceManager(settings=settings)
@@ -107,9 +107,7 @@ def test_plugin_loader_rejects_traversal_ids_and_entry_points(tmp_path):
     manifest = json.dumps({"entry_point": "../../evil", "id": "safe", "name": "Safe"})
     (plugin_dir / "plugin.json").write_text(manifest)
     security.safe_file_read.return_value = manifest
-    good_metadata = PluginMetadata(
-        id="safe", name="Safe", version="1.0.0", api_version="1.0.0"
-    )
+    good_metadata = PluginMetadata(id="safe", name="Safe", version="1.0.0", api_version="1.0.0")
     assert loader.load_plugin(plugin_dir, good_metadata) is None
     assert good_metadata.state == PluginState.ERROR
     assert loader.uninstall_plugin("../../evil", plugin_dir=tmp_path) is False

@@ -324,9 +324,7 @@ class BackupManager:
             with zipfile.ZipFile(archive_path, "r") as zf:
                 total_size = sum(info.file_size for info in zf.infolist())
                 if total_size > _MAX_RESTORE_BYTES:
-                    logger.error(
-                        "Backup restore rejected: archive expands to %d bytes", total_size
-                    )
+                    logger.error("Backup restore rejected: archive expands to %d bytes", total_size)
                     return False
 
                 for member in zf.namelist():

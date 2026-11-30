@@ -400,9 +400,7 @@ class SecurityManager:
         if hostname in {"localhost", "metadata.google.internal"} or hostname.endswith(
             (".localhost", ".local", ".internal")
         ):
-            self._log_security_event(
-                "SSRF_BLOCKED", {"url": url, "hostname": hostname}
-            )
+            self._log_security_event("SSRF_BLOCKED", {"url": url, "hostname": hostname})
             return False
 
         try:
@@ -419,10 +417,8 @@ class SecurityManager:
             return False
         if not infos:
             return False
-        if any(self._is_forbidden_ip(info[4][0]) for info in infos):
-            self._log_security_event(
-                "SSRF_BLOCKED", {"url": url, "hostname": hostname}
-            )
+        if any(self._is_forbidden_ip(str(info[4][0])) for info in infos):
+            self._log_security_event("SSRF_BLOCKED", {"url": url, "hostname": hostname})
             return False
 
         return bool(_URL_PATTERN.match(url))

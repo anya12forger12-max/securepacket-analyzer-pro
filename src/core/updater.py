@@ -39,12 +39,18 @@ class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         self._max_hops = max_hops
         self._hops = 0
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
         self._hops += 1
         if self._hops > self._max_hops:
-            raise urllib.error.HTTPError(
-                newurl, code, "too many redirects", headers, fp
-            )
+            raise urllib.error.HTTPError(newurl, code, "too many redirects", headers, fp)
         if not self._security.validate_url(newurl):
             raise urllib.error.URLError(f"refused redirect to unvalidated URL: {newurl}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -203,14 +209,12 @@ class UpdateManager:
 
         self._load_history()
 
-    def _open_validated(self, url: str, timeout: int):
+    def _open_validated(self, url: str, timeout: int) -> Any:
         """Open a validated URL, re-checking each redirect hop."""
         if not self._security.validate_url(url):
             raise urllib.error.URLError(f"refused unvalidated URL: {url}")
-        opener = urllib.request.build_opener(
-            _ValidatingRedirectHandler(self._security)
-        )
-        request = urllib.request.Request(
+        opener = urllib.request.build_opener(_ValidatingRedirectHandler(self._security))
+        request = urllib.request.Request(  # noqa: S310 - URL scheme/host validated above
             url,
             headers={"User-Agent": f"SecurePacketAnalyzerPro/{self.get_current_version()}"},
         )
